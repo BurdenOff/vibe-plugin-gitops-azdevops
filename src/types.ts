@@ -45,6 +45,22 @@ export interface PullRequest {
   durationOpenSeconds?: number;
   url: string;
   labels: string[];
+  /** Branch the change comes from (same repository). */
+  headBranch?: string;
+  /** Commit at the tip of the head branch, when the API returns it. */
+  headSha?: string;
+  /** Branch the change targets. */
+  baseBranch?: string;
+  /** When the pull request was closed or merged. */
+  closedAt?: string;
+}
+
+/** Options accepted by {@link GitOpsProvider.listPullRequests}. */
+export interface ListPullRequestsOptions {
+  state?: "open" | "closed" | "all";
+  limit?: number;
+  /** Only pull requests opened from this branch of the same repository. */
+  headBranch?: string;
 }
 
 export interface Pipeline {
@@ -215,7 +231,7 @@ export interface GitOpsProvider {
   ): Promise<Contributor[]>;
   listPullRequests(
     fqn: RepoFqn,
-    opts?: { state?: "open" | "closed" | "all"; limit?: number },
+    opts?: ListPullRequestsOptions,
   ): Promise<PullRequest[]>;
   getPullRequest(fqn: RepoFqn, id: number): Promise<PullRequest>;
   pullRequestAnalytics(fqn: RepoFqn): Promise<PullRequestAnalytics>;

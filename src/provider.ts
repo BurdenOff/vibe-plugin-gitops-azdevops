@@ -21,6 +21,7 @@ import {
   type GitOpsProvider,
   type HealthSnapshot,
   type IssueSummary,
+  type ListPullRequestsOptions,
   type NormalisedRepo,
   type OrgRollup,
   type Pipeline,
@@ -76,6 +77,9 @@ interface AdoPr {
   closedDate?: string;
   url?: string;
   _links?: { web?: { href?: string } };
+  sourceRefName?: string;
+  targetRefName?: string;
+  lastMergeSourceCommit?: { commitId?: string };
 }
 
 interface AdoRun {
@@ -90,6 +94,12 @@ interface AdoRun {
   };
   pipeline?: { id: number; name?: string };
   _links?: { web?: { href?: string } };
+}
+
+/** "refs/heads/feature/x" -> "feature/x"; other refs are returned as-is. */
+function stripHeadsRef(ref?: string): string | undefined {
+  if (!ref) return undefined;
+  return ref.startsWith("refs/heads/") ? ref.slice("refs/heads/".length) : ref;
 }
 
 export class AzureDevOpsProvider implements GitOpsProvider {
@@ -255,7 +265,7 @@ export class AzureDevOpsProvider implements GitOpsProvider {
       reviewDecision: decision,
       createdAt: p.creationDate,
       updatedAt: p.creationDate,
-      mergedAt: p.closedDate,
+      mergedAt: state === "merged" ? p.closedDate : undefined,
       durationOpenSeconds: p.closedDate
         ? Math.floor(
             (Date.parse(p.closedDate) - Date.parse(p.creationDate)) / 1000,
@@ -263,6 +273,10 @@ export class AzureDevOpsProvider implements GitOpsProvider {
         : undefined,
       url: p._links?.web?.href ?? "",
       labels: [],
+      headBranch: stripHeadsRef(p.sourceRefName),
+      headSha: p.lastMergeSourceCommit?.commitId || undefined,
+      baseBranch: stripHeadsRef(p.targetRefName),
+      closedAt: state === "open" ? undefined : p.closedDate,
     };
   }
 
@@ -478,7 +492,7 @@ export class AzureDevOpsProvider implements GitOpsProvider {
 
   async listPullRequests(
     fqn: string,
-    opts?: { state?: "open" | "closed" | "all"; limit?: number },
+    opts?: ListPullRequestsOptions,
   ): Promise<PullRequest[]> {
     const { project, repo } = this.parseFqn(fqn);
     const statusMap: Record<string, string> = {
@@ -488,11 +502,19 @@ export class AzureDevOpsProvider implements GitOpsProvider {
     };
     const status = statusMap[opts?.state ?? "open"] ?? "active";
     const limit = Math.max(1, Math.min(opts?.limit ?? 30, 100));
+    const params = new URLSearchParams({
+      "searchCriteria.status": status,
+      $top: String(limit),
+      "api-version": "7.1",
+    });
+    const head = opts?.headBranch;
+    if (head) params.set("searchCriteria.sourceRefName", `refs/heads/${head}`);
     const data = await this.rest<{ value: AdoPr[] }>(
-      `/_apis/git/repositories/${encodeURIComponent(repo)}/pullrequests?searchCriteria.status=${status}&$top=${limit}&api-version=7.1`,
+      `/_apis/git/repositories/${encodeURIComponent(repo)}/pullrequests?${params.toString()}`,
       project,
     );
-    return data.value.map((p) => this.mapPr(p));
+    const prs = data.value.map((p) => this.mapPr(p));
+    return head ? prs.filter((p) => p.headBranch === head) : prs;
   }
 
   async getPullRequest(fqn: string, id: number): Promise<PullRequest> {
